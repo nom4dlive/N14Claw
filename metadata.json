@@ -1,0 +1,9 @@
+{
+  "name": "N14Claw Master Orchestrator",
+  "description": "Kernel-First agentic ecosystem orchestrator with multimodal neural pulse integration, featuring Souls Aria, Dex, and Orion.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone",
+    "geolocation"
+  ]
+}

@@ -1,0 +1,160 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: tasks
+    // Document ID: taskId (UUID)
+    // Fields:
+    //   - soulId: string (required)
+    //   - content: string (required)
+    //   - status: string (required, enum: pending, processing, completed, failed)
+    //   - type: string (optional)
+    //   - timestamp: timestamp (required)
+    //
+    // Collection: telemetry
+    // Document ID: eventId (UUID)
+    // Fields:
+    //   - type: string (required)
+    //   - source: string (required)
+    //   - payload: map (optional)
+    //   - timestamp: timestamp (required)
+    //
+    // Collection: users
+    // Document ID: userId (Auth UID)
+    // Fields:
+    //   - uid: string (required)
+    //   - email: string (required)
+    //   - role: string (required, enum: admin, user)
+    //
+    // ===============================================================
+
+    // Helper Functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (
+          (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin') ||
+          (request.auth.token.email == "nom4darts@gmail.com" && request.auth.token.email_verified == true)
+        );
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Domain Validators
+    function isValidTask(data) {
+      return data.keys().hasOnly(['soulId', 'content', 'status', 'timestamp', 'type', 'metadata']) &&
+             data.keys().hasAll(['soulId', 'content', 'status', 'timestamp']) &&
+             data.soulId is string &&
+             data.content is string && data.content.size() < 5000 &&
+             data.status in ['pending', 'running', 'completed', 'failed'] &&
+             data.timestamp is timestamp;
+    }
+
+    function isValidCronJob(data) {
+      return data.keys().hasOnly(['name', 'schedule', 'status']) &&
+             data.keys().hasAll(['name', 'schedule', 'status']) &&
+             data.name is string && data.name.size() < 100 &&
+             data.schedule is string && data.schedule.size() < 100 &&
+             data.status in ['active', 'paused'];
+    }
+
+    function isValidTelemetry(data) {
+      return data.keys().hasOnly(['type', 'source', 'timestamp', 'id', 'payload']) &&
+             data.keys().hasAll(['type', 'source', 'timestamp']) &&
+             data.type is string &&
+             data.source is string &&
+             data.timestamp is timestamp;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role']) &&
+             data.uid == request.auth.uid &&
+             isValidEmail(data.email) &&
+             data.role in ['admin', 'user'];
+    }
+
+    function isValidEcosystemEvent(data) {
+      return data.keys().hasAll(['soulId', 'action', 'dialogue', 'internalThought', 'timestamp']) &&
+             data.soulId is string &&
+             data.action is string &&
+             data.dialogue is string &&
+             data.internalThought is string &&
+             data.timestamp is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['soulId', 'content', 'role', 'timestamp']) &&
+             data.soulId is string &&
+             data.content is string && data.content.size() < 5000 &&
+             data.role in ['user', 'assistant'] &&
+             data.timestamp is timestamp;
+    }
+
+    // Rules
+    match /tasks/{taskId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidTask(request.resource.data);
+      allow update: if isAuthenticated() && isValidTask(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /cron_jobs {
+      allow list: if isAuthenticated();
+    }
+    match /cron_jobs/{jobId} {
+      allow get: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidCronJob(request.resource.data);
+      allow update: if isAuthenticated() && isValidCronJob(request.resource.data);
+      allow delete: if isAuthenticated();
+    }
+
+    match /telemetry/{eventId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidTelemetry(request.resource.data);
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /ecosystem_events/{eventId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidEcosystemEvent(request.resource.data);
+      allow update, delete: if isAdmin();
+    }
+
+    match /chat_messages/{messageId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidChatMessage(request.resource.data);
+      allow update, delete: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidUser(request.resource.data) && (request.resource.data.role == 'user' || isAdmin());
+      allow update: if isOwner(userId) && isValidUser(request.resource.data) && (request.resource.data.role == resource.data.role || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    match /souls/{soulId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
